@@ -10,13 +10,11 @@ function tien($so) {
     return number_format((float)$so, 0, ",", ".") . " VNĐ";
 }
 
-// Kiểm tra đăng nhập
 if (!isset($_SESSION["user_id"])) {
     header("Location: login.php");
     exit;
 }
 
-// Kiểm tra vai trò thực tế trong cơ sở dữ liệu (hỗ trợ cả organization và admin)
 $stmt = $conn->prepare("SELECT role, full_name FROM users WHERE id = ? LIMIT 1");
 $stmt->execute([$_SESSION["user_id"]]);
 $user = $stmt->fetch(PDO::FETCH_ASSOC);
@@ -26,7 +24,6 @@ if (!$user || !in_array($user["role"], ["organization", "admin"], true)) {
     exit("Bạn không có quyền tạo chiến dịch.");
 }
 
-// Tạo mã bảo vệ biểu mẫu CSRF
 if (empty($_SESSION["csrf_token"])) {
     $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
 }
@@ -43,6 +40,9 @@ $giatrisuat = "2000000";
 $soluongsuat = "10";
 $batdau = "";
 $ketthuc = "";
+$bankName = "VCB";
+$bankAccount = "";
+$accountHolder = "QUY HOC BONG DONG HANH";
 
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $tieude = trim($_POST["tieude"] ?? "");
@@ -52,17 +52,25 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     $soluongsuat = trim($_POST["soluongsuat"] ?? "");
     $batdau = trim($_POST["batdau"] ?? "");
     $ketthuc = trim($_POST["ketthuc"] ?? "");
+    $bankName = trim($_POST["bank_name"] ?? "VCB");
+    $bankAccount = trim($_POST["bank_account"] ?? "");
+    $accountHolder = trim($_POST["account_holder"] ?? "QUY HOC BONG DONG HANH");
     $token = $_POST["csrf_token"] ?? "";
 
     $ngayBD = DateTimeImmutable::createFromFormat("!Y-m-d", $batdau);
     $ngayKT = DateTimeImmutable::createFromFormat("!Y-m-d", $ketthuc);
+    $allowedBanks = ["VCB", "MB", "TPB", "BIDV", "TCB"];
 
     if (!hash_equals($_SESSION["csrf_token"], $token)) {
         $loi = "Phiên biểu mẫu không hợp lệ. Vui lòng tải lại trang và thử lại.";
-    } elseif ($tieude === "" || $mota === "" || $muctieu === "" || $giatrisuat === "" || $soluongsuat === "" || $batdau === "" || $ketthuc === "") {
+    } elseif ($tieude === "" || $mota === "" || $muctieu === "" || $giatrisuat === "" || $soluongsuat === "" || $batdau === "" || $ketthuc === "" || $bankAccount === "") {
         $loi = "Vui lòng nhập đầy đủ thông tin bắt buộc.";
     } elseif (mb_strlen($tieude) > 200) {
         $loi = "Tiêu đề chiến dịch không được vượt quá 200 ký tự.";
+    } elseif (!in_array($bankName, $allowedBanks, true)) {
+        $loi = "Ngân hàng tiếp nhận không hợp lệ.";
+    } elseif (!preg_match('/^[0-9]{6,25}$/', $bankAccount)) {
+        $loi = "Số tài khoản ngân hàng phải gồm từ 6 đến 25 chữ số.";
     } elseif (!preg_match('/^[0-9]+$/', $muctieu) || (float)$muctieu <= 0 || (float)$muctieu > 9999999999999) {
         $loi = "Mục tiêu quyên góp phải là số tiền hợp lệ lớn hơn 0.";
     } elseif (!preg_match('/^[0-9]+$/', $giatrisuat) || (float)$giatrisuat <= 0) {
@@ -77,22 +85,28 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         try {
             $conn->beginTransaction();
 
+            if ($accountHolder === "") {
+                $accountHolder = "QUY HOC BONG DONG HANH";
+            }
+
             $status = $isAdmin ? "approved" : "pending";
-            $sql = "INSERT INTO campaigns (organization_id, title, description, target_amount, start_date, end_date, status)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)";
+            $sql = "INSERT INTO campaigns (organization_id, title, description, target_amount, bank_name, bank_account, account_holder, start_date, end_date, status)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
             $stmt = $conn->prepare($sql);
             $stmt->execute([
                 $_SESSION["user_id"],
                 $tieude,
                 $mota,
                 $muctieu,
+                $bankName,
+                $bankAccount,
+                $accountHolder,
                 $batdau,
                 $ketthuc,
                 $status
             ]);
             $campaignId = (int)$conn->lastInsertId();
 
-            // Tự động tạo gói học bổng tương ứng trong bảng scholarships để không bị lỗi khi giải ngân
             $cols = $conn->query("SHOW COLUMNS FROM scholarships")->fetchAll(PDO::FETCH_COLUMN);
             $schData = ["campaign_id" => $campaignId];
 
@@ -243,14 +257,14 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             font-size: 14.5px;
             margin-bottom: 6px;
         }
-        .form-control {
+        .form-control, .form-select {
             border: 1px solid #cbd5e1;
             border-radius: 8px;
             padding: 11px 14px;
             font-size: 15px;
             transition: all 0.2s ease;
         }
-        .form-control:focus {
+        .form-control:focus, .form-select:focus {
             border-color: var(--lotus-primary);
             box-shadow: 0 0 0 0.22rem rgba(24, 163, 194, 0.2);
         }
@@ -445,6 +459,38 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                                onwheel="this.blur()"
                                placeholder="Ví dụ: 10"
                                value="<?= hienThi($soluongsuat) ?>" required>
+                    </div>
+                </div>
+            </div>
+
+            <div class="row g-3 mb-3">
+                <div class="col-md-4">
+                    <label class="form-label">Ngân hàng tiếp nhận <span class="text-danger">*</span></label>
+                    <select name="bank_name" class="form-select">
+                        <option value="VCB" <?= $bankName === "VCB" ? "selected" : "" ?>>Vietcombank (VCB)</option>
+                        <option value="MB" <?= $bankName === "MB" ? "selected" : "" ?>>MB Bank (MB)</option>
+                        <option value="TPB" <?= $bankName === "TPB" ? "selected" : "" ?>>TPBank (TPB)</option>
+                        <option value="BIDV" <?= $bankName === "BIDV" ? "selected" : "" ?>>BIDV</option>
+                        <option value="TCB" <?= $bankName === "TCB" ? "selected" : "" ?>>Techcombank (TCB)</option>
+                    </select>
+                </div>
+
+                <div class="col-md-4">
+                    <label class="form-label">Số tài khoản chiến dịch <span class="text-danger">*</span></label>
+                    <div class="input-group">
+                        <span class="input-group-text"><i class="bi bi-credit-card"></i></span>
+                        <input type="text" name="bank_account" class="form-control"
+                               placeholder="VD: 1049999687"
+                               value="<?= hienThi($bankAccount) ?>" required>
+                    </div>
+                </div>
+
+                <div class="col-md-4">
+                    <label class="form-label">Tên chủ tài khoản</label>
+                    <div class="input-group">
+                        <span class="input-group-text"><i class="bi bi-person-vcard"></i></span>
+                        <input type="text" name="account_holder" class="form-control"
+                               value="<?= hienThi($accountHolder) ?>">
                     </div>
                 </div>
             </div>

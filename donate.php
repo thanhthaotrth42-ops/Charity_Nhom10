@@ -15,7 +15,6 @@ if (!isset($_SESSION["user_id"])) {
     exit;
 }
 
-// Kiểm tra thông tin tài khoản người dùng từ database
 $stmtUser = $conn->prepare("SELECT role, full_name FROM users WHERE id = ? LIMIT 1");
 $stmtUser->execute([$_SESSION["user_id"]]);
 $user = $stmtUser->fetch(PDO::FETCH_ASSOC);
@@ -29,17 +28,16 @@ if (empty($_SESSION["csrf_token"])) {
     $_SESSION["csrf_token"] = bin2hex(random_bytes(32));
 }
 
-// =========================================================================
-// CẤU HÌNH TÀI KHOẢN NGÂN HÀNG NHẬN QUỸ
-// =========================================================================
-$BANK_ID      = "VCB";
-$ACCOUNT_NO   = "0123456789999";
-$ACCOUNT_NAME = "QUY HOC BONG DONG HANH";
-// =========================================================================
+$DEFAULT_BANK_ID      = "VCB";
+$DEFAULT_ACCOUNT_NO   = "0123456789999";
+$DEFAULT_ACCOUNT_NAME = "QUY HOC BONG DONG HANH";
+
+$BANK_ID      = $DEFAULT_BANK_ID;
+$ACCOUNT_NO   = $DEFAULT_ACCOUNT_NO;
+$ACCOUNT_NAME = $DEFAULT_ACCOUNT_NAME;
 
 $tenNguoiDung = $user["full_name"] ?? ($_SESSION["full_name"] ?? "Tài khoản");
 
-// Hỗ trợ nhận cả ?id=... lẫn ?campaign_id=...
 $campaign_id = filter_var(
     $_GET["id"] ?? $_GET["campaign_id"] ?? $_POST["campaign_id"] ?? null,
     FILTER_VALIDATE_INT
@@ -51,11 +49,10 @@ $sotien = "";
 $qr_url = "";
 $donation_info = null;
 
-// Lấy danh sách chiến dịch đang mở
 $campaigns = [];
 try {
     $campaigns = $conn->query("
-        SELECT id, title, target_amount,
+        SELECT id, title, target_amount, bank_name, bank_account, account_holder,
                COALESCE((SELECT SUM(d.amount) FROM donations d WHERE d.campaign_id = campaigns.id AND d.status = 'confirmed'), 0) AS raised_amount
         FROM campaigns
         WHERE status IN ('approved', 'active', 'open')
@@ -65,13 +62,18 @@ try {
     $loi = "Không thể tải danh sách chiến dịch: " . $e->getMessage();
 }
 
-// Lấy thông tin chi tiết chiến dịch đang chọn (nếu có)
 $chiendichHienTai = null;
 foreach ($campaigns as $c) {
     if ((int)$c["id"] === $campaign_id) {
         $chiendichHienTai = $c;
         break;
     }
+}
+
+if ($chiendichHienTai) {
+    $BANK_ID      = !empty($chiendichHienTai["bank_name"]) ? $chiendichHienTai["bank_name"] : $DEFAULT_BANK_ID;
+    $ACCOUNT_NO   = !empty($chiendichHienTai["bank_account"]) ? $chiendichHienTai["bank_account"] : $DEFAULT_ACCOUNT_NO;
+    $ACCOUNT_NAME = !empty($chiendichHienTai["account_holder"]) ? $chiendichHienTai["account_holder"] : $DEFAULT_ACCOUNT_NAME;
 }
 
 if ($_SERVER["REQUEST_METHOD"] === "POST") {
@@ -86,9 +88,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
     } elseif (!preg_match('/^[0-9]+$/', $sotien) || (float)$sotien < 10000 || (float)$sotien > 9999999999999) {
         $loi = "Số tiền đóng góp tối thiểu là 10.000 VNĐ.";
     } else {
-        // Kiểm tra chiến dịch hợp lệ và đang mở
         $stmtCheck = $conn->prepare("
-            SELECT id, title, target_amount FROM campaigns 
+            SELECT id, title, target_amount, bank_name, bank_account, account_holder
+            FROM campaigns 
             WHERE id = ? AND status IN ('approved', 'active', 'open') LIMIT 1
         ");
         $stmtCheck->execute([$selected_campaign]);
@@ -98,17 +100,18 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             $loi = "Chiến dịch không tồn tại hoặc đã ngừng tiếp nhận đóng góp.";
         } else {
             try {
-                // 1. Lưu khoản quyên góp ở trạng thái 'pending'
+                $BANK_ID      = !empty($validCampaign["bank_name"]) ? $validCampaign["bank_name"] : $DEFAULT_BANK_ID;
+                $ACCOUNT_NO   = !empty($validCampaign["bank_account"]) ? $validCampaign["bank_account"] : $DEFAULT_ACCOUNT_NO;
+                $ACCOUNT_NAME = !empty($validCampaign["account_holder"]) ? $validCampaign["account_holder"] : $DEFAULT_ACCOUNT_NAME;
+
                 $sql = "INSERT INTO donations (donor_id, campaign_id, amount, payment_method, status)
                         VALUES (?, ?, ?, 'Chuyen khoan QR', 'pending')";
                 $stmtIns = $conn->prepare($sql);
                 $stmtIns->execute([$_SESSION["user_id"], $selected_campaign, $sotien]);
                 $donation_id = $conn->lastInsertId();
 
-                // 2. Tạo nội dung chuyển khoản chuẩn hóa để đối soát
-                $transfer_content = "QHB DONATION " . $donation_id;
+                $transfer_content = "QHB CD" . $validCampaign["id"] . " DONATION " . $donation_id;
 
-                // 3. Tạo URL ảnh VietQR động
                 $qr_url = sprintf(
                     "https://img.vietqr.io/image/%s-%s-compact2.png?amount=%s&addInfo=%s&accountName=%s",
                     urlencode($BANK_ID),
@@ -227,7 +230,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
             box-shadow: 0 6px 18px rgba(46, 83, 157, 0.35);
             transform: translateY(-1px);
         }
-        /* NÚT QUAY VỀ TRANG QUẢN LÝ */
         .button-back {
             position: relative;
             width: 195px;
@@ -318,7 +320,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
         <?php endif; ?>
 
         <div class="row g-4">
-            <!-- Cột trái: Form nhập thông tin -->
             <div class="col-md-6">
                 <div class="sub-box">
                     <div class="sub-box-header">
@@ -332,6 +333,9 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                                 <div class="small text-success fw-semibold mt-1">
                                     Mục tiêu: <?= tien($chiendichHienTai["target_amount"]) ?>
                                 </div>
+                                <div class="small text-muted mt-1 pt-1 border-top">
+                                    TK tiếp nhận: <strong><?= hienThi($BANK_ID) ?></strong> – <code><?= hienThi($ACCOUNT_NO) ?></code>
+                                </div>
                             </div>
                         <?php endif; ?>
 
@@ -344,7 +348,7 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                                     <option value="">-- Chọn chiến dịch --</option>
                                     <?php foreach ($campaigns as $c): ?>
                                         <option value="<?= (int)$c["id"] ?>" <?= ($campaign_id === (int)$c["id"]) ? "selected" : "" ?>>
-                                            <?= hienThi($c["title"]) ?>
+                                            <?= hienThi($c["title"]) ?> (<?= hienThi($c["bank_name"] ?: "VCB") ?> - <?= hienThi($c["bank_account"] ?: $DEFAULT_ACCOUNT_NO) ?>)
                                         </option>
                                     <?php endforeach; ?>
                                 </select>
@@ -371,7 +375,6 @@ if ($_SERVER["REQUEST_METHOD"] === "POST") {
                 </div>
             </div>
 
-            <!-- Cột phải: Hiển thị mã QR thanh toán -->
             <div class="col-md-6">
                 <div class="sub-box d-flex flex-column">
                     <div class="sub-box-header">
