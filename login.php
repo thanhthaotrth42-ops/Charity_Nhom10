@@ -257,7 +257,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 </div>
 
 <script>
-    // an/hien mk
+    // an/hien mat khau
     document.getElementById('togglePassword').addEventListener('click', function () {
         const pwd = document.getElementById('passwordInput');
         const icon = document.getElementById('eyeIcon');
@@ -270,11 +270,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     });
 
-    // dien nhanh email demo
+    const demoEmails = [
+        'admin@quyhocbong.local',
+        'tochuc@quyhocbong.local',
+        'auditor.demo@example.com',
+        'mtq.minh@gmail.com',
+        'thanhthao.trth42@gmail.com'
+    ];
+
+    // tu dien mat khau
     function fillEmail(email) {
         document.getElementById('emailInput').value = email;
-        document.getElementById('passwordInput').focus();
+        document.getElementById('passwordInput').value = '123456';
     }
+
+    // go tay - tu dong dien mat khau
+    document.getElementById('emailInput').addEventListener('input', function () {
+        const val = this.value.trim().toLowerCase();
+        if (demoEmails.includes(val)) {
+            document.getElementById('passwordInput').value = '123456';
+        }
+    });
 </script>
 </body>
 </html>

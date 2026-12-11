@@ -295,9 +295,6 @@ $dsChienDich = $conn->query("
             color: #ffffff;
         }
 
-        /* =========================================================
-           NÚT QUAY VỀ TRANG CHỦ (ĐỒNG BỘ NÚT QUAY VỀ TRANG QUẢN LÝ)
-           ========================================================= */
         .button-back {
             position: relative;
             width: 185px;
